@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Fix gaps, duplicate positions, misplaced records and unique index violations on MySQL when saves to the same list overlap. A transaction's first read fixes what it sees at REPEATABLE READ, and when that read came before our lock, the transaction couldn't see what others committed while it waited. A scope's `belongs_to` parent is now locked by its key without being loaded first (or going through its default scope), so a save on its own reads nothing before the lock. When something else has read first (a validation, a callback, your own query), positions are read with a shared lock, which can make other writers wait and occasionally deadlock. See the Concurrency section of the README.
+
 ## [0.5.1] - 2026-12-15
 
 - Fix moving a record (changing its position or its scope) raising `ActiveRecord::StaleObjectError` on models with optimistic locking (a `lock_version` column). Before the record was saved, we set its position to 0 with an `update_all` that also incremented its `lock_version` in the database, so the record's own save then matched no rows. Healing also no longer increments `lock_version` on the records it renumbers, so copies of them that are already loaded can still be saved. Thanks @dsatch!
