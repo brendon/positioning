@@ -504,6 +504,20 @@ class TestReadsAfterTheLock < Minitest::Test
     list.destroy
   end
 
+  def test_healing_when_the_list_grows_after_a_read
+    list, _students = list_of_students
+
+    Author.transaction do
+      Author.where(list_id: list.id).exists?
+      Thread.new { ActiveRecord::Base.connection_pool.with_connection { add_student list, "F" } }.join
+      Author.heal_position_column!
+    end
+
+    assert_list ["A", "B", "C", "D", "E", "F"], list
+
+    list.destroy
+  end
+
   private
 
   def list_of_students
