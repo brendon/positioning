@@ -538,7 +538,7 @@ class TestReadsAfterTheLock < Minitest::Test
       next unless payload[:sql].match?(matching)
 
       other_thread = Thread.new { ActiveRecord::Base.connection_pool.with_connection { concurrent.call } }
-      other_thread.join(0.5)
+      assert other_thread.join(3), "the concurrent change hadn't finished when the save carried on"
     end
 
     ActiveSupport::Notifications.subscribed(run_concurrent, "sql.active_record") { yield }
