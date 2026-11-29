@@ -518,6 +518,34 @@ class TestReadsAfterTheLock < Minitest::Test
     list.destroy
   end
 
+  def test_moving_between_scopes_after_another_transaction_moved_it_to_a_third_list
+    list, students = list_of_students
+    other_list = List.create name: "Other"
+    third_list = List.create name: "Third"
+    add_student third_list, "X"
+    student = Author.find(students["C"].id)
+    move_to_third_list = -> { Author.find(students["C"].id).update list_id: third_list.id, position: 1 }
+
+    thread = Thread.current
+    list_locks = []
+    count_list_locks = lambda do |*, payload|
+      list_locks << payload[:sql] if Thread.current == thread && payload[:sql].match?(/FROM .lists. .*FOR UPDATE/i)
+    end
+
+    ActiveSupport::Notifications.subscribed(count_list_locks, "sql.active_record") do
+      after_first_query(move_to_third_list, matching: /FROM .authors. WHERE .authors.\..id./) do
+        student.update list_id: other_list.id
+      end
+    end
+
+    assert_equal 3, list_locks.size, "didn't lock the list it was moved out of"
+    assert_list ["A", "B", "D", "E"], list
+    assert_list ["X"], third_list
+    assert_list ["C"], other_list
+
+    [list, other_list, third_list].each(&:destroy)
+  end
+
   private
 
   def list_of_students
@@ -1082,6 +1110,7 @@ class TestPositioningMechanisms < Minitest::Test
     student.list = second_list
 
     mechanisms = Positioning::Mechanisms.new(student, :position)
+    mechanisms.stubs(:lock_the_scope_it_has_moved_to)
 
     ActiveRecord::Relation.any_instance.expects(:lock).twice.returns(List)
     mechanisms.send(:lock_positioning_scope!)
@@ -1099,6 +1128,7 @@ class TestPositioningMechanisms < Minitest::Test
     blog = Blog.create name: "Blog"
     blog.enabled = false
     mechanisms = Positioning::Mechanisms.new(blog, :position)
+    mechanisms.stubs(:lock_the_scope_it_has_moved_to)
 
     ActiveRecord::Relation.any_instance.expects(:lock).twice.returns(Blog)
     mechanisms.send(:lock_positioning_scope!)

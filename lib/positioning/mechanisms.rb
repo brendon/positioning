@@ -68,6 +68,7 @@ module Positioning
       @snapshot_may_be_stale = base_class.with_connection { |connection| Snapshot.may_be_stale?(connection) }
 
       scopes_to_lock.each { |scope, parent_rows| lock_scope scope, parent_rows }
+      lock_the_scope_it_has_moved_to(record_in_database) if record_in_database
     end
 
     private
@@ -227,6 +228,20 @@ module Positioning
       locked_parent_ids = parent_rows.flat_map { |parent_row| parent_row.lock.ids }
 
       scope.reorder(primary_key).lock.ids if locked_parent_ids.empty?
+    end
+
+    def lock_the_scope_it_has_moved_to(record_in_database)
+      loop do
+        record_now = current_for_update(record_scope).first
+        break if record_now.nil? || in_the_same_scope?(record_now, record_in_database)
+
+        lock_scope scope_of(record_now), parent_rows_of(record_now)
+        record_in_database = record_now
+      end
+    end
+
+    def in_the_same_scope?(record, other_record)
+      record.slice(*scope_columns) == other_record.slice(*scope_columns)
     end
 
     def parent_rows_of(record)
