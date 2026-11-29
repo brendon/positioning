@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - Fix gaps, duplicate positions, misplaced records and unique index violations on MySQL when saves to the same list overlap. A transaction's first read fixes what it sees at REPEATABLE READ, and when that read came before our lock, the transaction couldn't see what others committed while it waited. A scope's `belongs_to` parent is now locked by its key without being loaded first (or going through its default scope), so a save on its own reads nothing before the lock. When something else has read first (a validation, a callback, your own query), positions are read with locks. That can make other writers wait, and makes some deadlocks more likely. See the Concurrency section of the README.
+- Healing now reads the records it renumbers with locks. On MySQL, healing inside a transaction that had already read could miss records others had just added to the list, and leave them with negative positions.
 
 ## [0.5.1] - 2026-12-15
 
