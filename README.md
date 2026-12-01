@@ -316,7 +316,15 @@ If that other transaction is holding something we need, one of you gets `ActiveR
 
 Keep those transactions short, and retry them.
 
-If you'd rather avoid this, run MySQL at READ COMMITTED, where reads are always current and we don't take these locks. You can set it in `database.yml` with `variables: { transaction_isolation: READ-COMMITTED }`, or for one transaction with `transaction(isolation: :read_committed)`. It changes more than this gem, though: `FOR UPDATE` no longer stops inserts into the gaps between rows.
+If you'd rather avoid this, run MySQL at READ COMMITTED. Reads are always current there, so we don't take these locks. The other deadlocks described above can still happen, so still retry.
+
+You can set it for every transaction in `database.yml` with `variables: { transaction_isolation: READ-COMMITTED }`, or for one transaction you start yourself with `transaction(isolation: :read_committed)`. `list.with_lock(isolation: :read_committed) { ... }` does the same and locks the list first, which also avoids the foreign key deadlock above. Rails only lets you choose the isolation level when the transaction starts, so `transaction(isolation:)` and `with_lock(isolation:)` raise `ActiveRecord::TransactionIsolationError` inside another transaction. It's also why we can't choose it for you: by the time our callbacks run, the save's transaction has already started.
+
+It changes more than this gem, though:
+
+- locking a row that doesn't exist yet no longer stops another transaction from inserting it, so two transactions running `lock.find_by(...) || create!(...)` can both create the row. A unique index still raises `ActiveRecord::RecordNotUnique` for the second one.
+- two plain reads in one transaction can return different data, as they can on PostgreSQL.
+- MySQL refuses writes at READ COMMITTED when `binlog_format` is `STATEMENT`. `ROW` is the default.
 
 If you have any concerns or improvements please file a GitHub issue.
 
