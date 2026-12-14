@@ -1,10 +1,12 @@
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
+- Fix moving a record (changing its position or its scope) raising `ActiveRecord::StaleObjectError` on models with optimistic locking (a `lock_version` column). Before the record was saved, we set its position to 0 with an `update_all` that also incremented its `lock_version` in the database, so the record's own save then matched no rows. Healing also no longer increments `lock_version` on the records it renumbers, so copies of them that are already loaded can still be saved. Thanks @dsatch!
 - Fix saves to a list whose `belongs_to` parent is `nil` (e.g. the roots of a tree) taking no lock at all, so that on PostgreSQL concurrent saves to that list could give records the same position. The records in the scope are now locked instead, as for scopes without a `belongs_to` association.
-- Document how to avoid a deadlock between transactions that each write a row referencing a list's parent by foreign key and then position a record in that list.
 - When a scope has no `belongs_to` association, lock the records in it without loading them. Before, every create, update and destroy loaded every record in the scope (for a model with no scope, every record in the table) just to lock them.
 - When healing a scope that has no `belongs_to` association (or whose parent is `nil`), lock its records in primary key order. On MySQL, healing next to saves to the same list deadlocked more often without it.
-- Fix moving a record (changing its position or its scope) raising `ActiveRecord::StaleObjectError` on models with optimistic locking (a `lock_version` column). Before the record was saved, we set its position to 0 with an `update_all` that also incremented its `lock_version` in the database, so the record's own save then matched no rows. Healing also no longer increments `lock_version` on the records it renumbers, so copies of them that are already loaded can still be saved. Thanks @dsatch!
+- Document how to avoid a deadlock between transactions that each write a row referencing a list's parent by foreign key and then position a record in that list.
 
 ## [0.5.0] - 2026-11-11
 
