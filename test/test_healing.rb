@@ -206,6 +206,17 @@ class TestHealing < Minitest::Test
     assert_match(/FROM .categories. WHERE .* ORDER BY \S*id\S* FOR UPDATE/i, capture_sql { Category.heal_position_column! })
   end
 
+  def test_heal_position_does_not_change_lock_version
+    list = List.create name: "List"
+
+    first_item = LockVersionItem.create list: list, name: "A"
+    second_item = LockVersionItem.create list: list, name: "B"
+
+    LockVersionItem.heal_position_column! name: :desc
+
+    assert_equal [[2, 0], [1, 0]], [first_item, second_item].map { |item| item.reload.slice(:position, :lock_version).values }
+  end
+
   private
 
   def capture_sql
