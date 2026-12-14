@@ -2291,3 +2291,51 @@ class TestScopeBehaviour < Minitest::Test
     assert_equal [2, 1, 1], [first_post, second_post, third_post].map { |post| post.reload.position }
   end
 end
+
+class TestOptimisticLocking < Minitest::Test
+  include Minitest::Hooks
+
+  def around
+    ActiveRecord::Base.transaction do
+      super
+      raise ActiveRecord::Rollback
+    end
+  end
+
+  def setup
+    @first_list = List.create name: "First List"
+    @second_list = List.create name: "Second List"
+    @first_item = LockVersionItem.create list: @first_list, name: "First Item"
+    @second_item = LockVersionItem.create list: @first_list, name: "Second Item"
+    @third_item = LockVersionItem.create list: @first_list, name: "Third Item"
+  end
+
+  def test_moving_a_record_within_its_list
+    @third_item.update! position: 1
+
+    assert_equal [[2, 0], [3, 0], [1, 1]], positions_and_lock_versions
+  end
+
+  def test_moving_a_record_to_another_list
+    @second_item.update! list: @second_list
+
+    assert_equal [[1, 0], [1, 1], [2, 0]], positions_and_lock_versions
+  end
+
+  def test_moving_a_stale_record_raises_and_moves_nothing
+    stale_item = LockVersionItem.find(@third_item.id)
+    @third_item.update! position: 1
+
+    assert_raises(ActiveRecord::StaleObjectError) do
+      LockVersionItem.transaction(requires_new: true) { stale_item.update! position: 2 }
+    end
+
+    assert_equal [[2, 0], [3, 0], [1, 1]], positions_and_lock_versions
+  end
+
+  private
+
+  def positions_and_lock_versions
+    [@first_item, @second_item, @third_item].map { |item| item.reload.slice(:position, :lock_version).values }
+  end
+end

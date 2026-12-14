@@ -113,7 +113,7 @@ module Positioning
     end
 
     def move_out_of_the_way
-      record_scope.update_all @column => 0
+      record_scope.update_all "#{quoted_column} = 0"
     end
 
     def expand(scope, range)

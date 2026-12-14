@@ -45,6 +45,12 @@ module Positioning
       @model.primary_key
     end
 
+    def quoted_column
+      @model.with_connection do |connection|
+        connection.quote_table_name_for_assignment @model.table_name, @column
+      end
+    end
+
     def sequence(scope)
       ids = scope.reorder(@order).order(primary_key).pluck(primary_key)
       return if ids.empty?
@@ -52,10 +58,10 @@ module Positioning
       floor = [scope.minimum(@column) || 0, 0].min
 
       ids.each.with_index(1) do |id, index|
-        @model.unscoped.where(primary_key => [id]).update_all @column => floor - index
+        @model.unscoped.where(primary_key => [id]).update_all "#{quoted_column} = #{floor - index}"
       end
 
-      scope.update_all @column => Arel::Nodes::Subtraction.new(Arel::Nodes.build_quoted(floor), @model.arel_table[@column])
+      scope.update_all "#{quoted_column} = #{floor} - #{quoted_column}"
     end
   end
 end
