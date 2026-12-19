@@ -11,6 +11,21 @@ module Positioning
 
   RelativePosition = Struct.new(:before, :after, keyword_init: true)
 
+  SKIPPABLE = %i[create update destroy].freeze
+
+  # `positioned skip:` as a hash of callback => condition. A callback named on
+  # its own (`skip: :create`, `skip: [:create, :destroy]`) is always skipped.
+  def self.skip_conditions(skip)
+    conditions = skip.is_a?(Hash) ? skip.symbolize_keys : Array(skip).to_h { |callback| [callback.to_sym, true] }
+    unknown = conditions.keys - SKIPPABLE
+
+    if unknown.any?
+      raise Error.new, "`skip` must name :create, :update or :destroy, not #{unknown.map(&:inspect).join(", ")}"
+    end
+
+    conditions
+  end
+
   module Behaviour
     extend ActiveSupport::Concern
 
@@ -41,12 +56,13 @@ module Positioning
         scopes
       end
 
-      def positioned(on: [], column: :position)
+      def positioned(on: [], column: :position, skip: nil)
         if abstract_class? || !base_class?
           raise Error.new "can't be called on an abstract class or STI subclass."
         end
 
         column = column.to_sym
+        skip = Positioning.skip_conditions(skip)
         @positioning_scopes ||= {}
 
         if @positioning_scopes.key? column
@@ -67,9 +83,12 @@ module Positioning
 
           include writer
 
-          before_create { Mechanisms.new(self, column).create_position }
-          before_update { Mechanisms.new(self, column).update_position }
-          around_destroy { |positioned, block| Mechanisms.new(positioned, column).destroy_position(&block) }
+          before_create { Mechanisms.new(self, column).create_position(skip_if: skip[:create]) }
+          before_update { Mechanisms.new(self, column).update_position(skip_if: skip[:update]) }
+
+          around_destroy do |positioned, block|
+            Mechanisms.new(positioned, column).destroy_position(skip_if: skip[:destroy], &block)
+          end
 
           define_singleton_method(:"heal_#{column}_column!") do |order = column|
             Healer.new(base_class, column, order).heal

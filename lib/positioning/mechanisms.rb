@@ -13,7 +13,9 @@ module Positioning
       positioning_scope.where(@column => position + 1).first unless position.nil?
     end
 
-    def create_position
+    def create_position(skip_if: nil)
+      return if takeable? && skip?(skip_if)
+
       lock_positioning_scope!
 
       clear_position unless position_changed?
@@ -23,7 +25,8 @@ module Positioning
       expand(positioning_scope, position..)
     end
 
-    def update_position
+    def update_position(skip_if: nil)
+      return if takeable? && skip?(skip_if)
       return unless positioning_scope_changed? || position_changed?
 
       lock_positioning_scope!
@@ -49,8 +52,8 @@ module Positioning
       end
     end
 
-    def destroy_position
-      return yield if destroyed_via_positioning_scope?
+    def destroy_position(skip_if: nil)
+      return yield if destroyed_via_positioning_scope? || skip?(skip_if)
 
       lock_positioning_scope!
       position_was = self.position_was
@@ -63,6 +66,25 @@ module Positioning
     end
 
     private
+
+    # Whether the model says to leave this record alone (`positioned skip:`):
+    # true, the name of a method on the record, or a lambda.
+    def skip?(condition)
+      case condition
+      when nil, false, true
+        condition.present?
+      when Symbol, String
+        @positioned.send(condition)
+      else
+        condition.arity.zero? ? @positioned.instance_exec(&condition) : condition.call(@positioned)
+      end
+    end
+
+    # Only a whole number can be stored as it is: anything else (nil, :last,
+    # a relative position) still needs working out.
+    def takeable?
+      position.is_a?(Integer) && position.positive?
+    end
 
     def base_class
       @positioned.class.base_class
