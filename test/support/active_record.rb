@@ -196,6 +196,15 @@ ActiveRecord::Migration.suppress_messages do
     end
 
     add_index :lock_version_items, [:list_id, :position], unique: true
+
+    create_table :prenumbered_items, force: true do |t|
+      t.string :name
+      t.integer :position, null: false
+      t.integer :other_position
+      t.references :list, null: false
+    end
+
+    add_index :prenumbered_items, [:list_id, :position], unique: true
   end
 end
 

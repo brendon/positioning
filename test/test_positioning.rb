@@ -2339,3 +2339,186 @@ class TestOptimisticLocking < Minitest::Test
     [@first_item, @second_item, @third_item].map { |item| item.reload.slice(:position, :lock_version).values }
   end
 end
+
+class TestSkipping < Minitest::Test
+  include Minitest::Hooks
+
+  def around
+    ActiveRecord::Base.transaction do
+      super
+      raise ActiveRecord::Rollback
+    end
+  end
+
+  def setup
+    @list = List.create name: "List"
+  end
+
+  def test_a_record_is_inserted_with_the_position_it_holds
+    item = nil
+
+    statements = statements_of do
+      item = @list.prenumbered_items.create! name: "Item", position: 1, other_position: 1, prenumbered: :both
+    end
+
+    assert_equal 1, statements.size
+    assert_match(/\AINSERT/i, statements.first)
+    assert_equal [1, 1], [item.reload.position, item.other_position]
+  end
+
+  def test_a_whole_list_is_inserted_in_the_order_given
+    list = List.new name: "Whole List"
+
+    3.times do |index|
+      list.prenumbered_items.build name: "Item #{index + 1}", position: index + 1, other_position: index + 1, prenumbered: :both
+    end
+
+    statements = statements_of { list.save! }
+
+    assert_equal 4, statements.size
+    assert_empty statements.grep_v(/\AINSERT/i)
+    assert_equal [["Item 1", 1], ["Item 2", 2], ["Item 3", 3]], list.prenumbered_items.reload.pluck(:name, :position)
+  end
+
+  def test_the_position_is_taken_as_it_is
+    item = @list.prenumbered_items.create! name: "Item", position: 5, prenumbered: true
+
+    assert_equal 5, item.reload.position
+  end
+
+  def test_a_record_the_model_does_not_vouch_for_is_positioned_as_usual
+    first_item = @list.prenumbered_items.create! name: "First Item", position: 5
+    second_item = @list.prenumbered_items.create! name: "Second Item", position: 1, prenumbered: false
+    third_item = @list.prenumbered_items.create! name: "Third Item"
+
+    assert_equal [1, 2, 3], [second_item, first_item, third_item].map { |item| item.reload.position }
+  end
+
+  def test_a_position_that_is_not_a_whole_number_is_worked_out_as_usual
+    first_item = @list.prenumbered_items.create! name: "First Item", position: 1, prenumbered: true
+    last_item = @list.prenumbered_items.create! name: "Last Item", prenumbered: true
+    front_item = @list.prenumbered_items.create! name: "Front Item", position: :first, prenumbered: true
+    before_item = @list.prenumbered_items.create! name: "Before Item", position: {before: last_item}, prenumbered: true
+    zero_item = @list.prenumbered_items.create! name: "Zero Item", position: 0, prenumbered: true
+
+    assert_equal [1, 2, 3, 4, 5], [zero_item, front_item, first_item, before_item, last_item].map { |item| item.reload.position }
+  end
+
+  def test_a_taken_position_is_refused_by_the_unique_index
+    @list.prenumbered_items.create! name: "First Item", position: 1, prenumbered: true
+
+    assert_raises(ActiveRecord::RecordNotUnique) do
+      ActiveRecord::Base.transaction(requires_new: true) do
+        @list.prenumbered_items.create! name: "Second Item", position: 1, prenumbered: true
+      end
+    end
+
+    assert_equal ["First Item"], @list.prenumbered_items.reload.map(&:name)
+  end
+
+  def test_callbacks_that_are_not_named_are_positioned_as_usual
+    first_item, second_item, third_item = Array.new(3) do |index|
+      @list.prenumbered_items.create! name: "Item #{index + 1}", position: index + 1, prenumbered: true
+    end
+
+    third_item.update! position: 1
+
+    assert_equal [1, 2, 3], [third_item, first_item, second_item].map { |item| item.reload.position }
+
+    third_item.destroy
+
+    assert_equal [1, 2], [first_item, second_item].map { |item| item.reload.position }
+  end
+
+  def test_a_callback_named_on_its_own_is_always_skipped
+    first_item = @list.hand_numbered_items.create! name: "First Item", position: 2
+    second_item = @list.hand_numbered_items.create! name: "Second Item", position: 4
+
+    assert_equal [2, 4], [first_item, second_item].map { |item| item.reload.position }
+  end
+
+  def test_a_skipped_update_writes_the_position_as_it_is
+    first_item = @list.hand_numbered_items.create! name: "First Item", position: 1
+    second_item = @list.hand_numbered_items.create! name: "Second Item", position: 2
+
+    statements = statements_of { second_item.update! position: 7 }
+
+    assert_equal 1, statements.size
+    assert_match(/\AUPDATE/i, statements.first)
+    assert_equal [1, 7], [first_item, second_item].map { |item| item.reload.position }
+  end
+
+  def test_a_skipped_update_still_works_out_a_position_that_is_not_a_whole_number
+    first_item = @list.hand_numbered_items.create! name: "First Item", position: 1
+    second_item = @list.hand_numbered_items.create! name: "Second Item", position: 2
+
+    second_item.update! position: {before: first_item}
+
+    assert_equal [1, 2], [second_item, first_item].map { |item| item.reload.position }
+  end
+
+  def test_a_skipped_destroy_leaves_the_gap
+    first_item = @list.hand_numbered_items.create! name: "First Item", position: 1
+    second_item = @list.hand_numbered_items.create! name: "Second Item", position: 2
+
+    statements = statements_of { first_item.destroy }
+
+    assert_equal 1, statements.size
+    assert_match(/\ADELETE/i, statements.first)
+    assert_equal 2, second_item.reload.position
+  end
+
+  def test_skip_takes_one_callback_or_several
+    assert_equal({create: true}, Positioning.skip_conditions(:create))
+    assert_equal({create: true, destroy: true}, Positioning.skip_conditions(["create", :destroy]))
+    assert_equal({update: :moving_by_hand?}, Positioning.skip_conditions("update" => :moving_by_hand?))
+    assert_equal({}, Positioning.skip_conditions(nil))
+  end
+
+  def test_skip_refuses_a_callback_it_does_not_know
+    error = assert_raises(Positioning::Error) do
+      Class.new(ActiveRecord::Base) do
+        self.table_name = "prenumbered_items"
+
+        positioned on: :list_id, skip: [:create, :save]
+      end
+    end
+
+    assert_match(/:save/, error.message)
+  end
+
+  def test_each_column_has_its_own_condition
+    item = @list.prenumbered_items.create! name: "Item", position: 3, other_position: 3, prenumbered: true
+
+    assert_equal [3, 1], [item.reload.position, item.other_position]
+  end
+
+  def test_the_condition_may_take_the_record
+    item = @list.prenumbered_items.build name: "Item", position: 4
+
+    statements = statements_of do
+      Positioning::Mechanisms.new(item, :position).create_position skip_if: ->(record) { record.name == "Item" }
+    end
+
+    assert_empty statements
+    assert_equal 4, item.position
+
+    Positioning::Mechanisms.new(item, :position).create_position skip_if: ->(record) { record.name == "Another Item" }
+
+    assert_equal 1, item.position
+  end
+
+  private
+
+  def statements_of(&block)
+    statements = []
+    callback = lambda do |*, payload|
+      next if payload[:name] == "SCHEMA"
+
+      statements << payload[:sql] if payload[:sql].match?(/\A(SELECT|INSERT|UPDATE|DELETE)/i)
+    end
+
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record", &block)
+    statements
+  end
+end

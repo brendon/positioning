@@ -294,6 +294,46 @@ Other records in the list are moved with `update_all`, so their callbacks don't 
 
 Positioning works through model callbacks, so anything that skips them skips positioning too: `insert_all`, `upsert_all`, `update_all`, `update_column(s)`, `delete`, `delete_all`, and associations declared with `dependent: :delete_all` or `dependent: :nullify`. (`dependent: :delete_all` on the scope's parent is fine, since the whole list gets deleted with it.) If you use these to change positions or scopes, heal the position column afterwards.
 
+#### Skipping Positioning
+
+Creating a record costs a lock, a query for the end of the list and an update to make room. When you create a whole list at once (e.g. a parent saved with its children, an import, or a list you've just emptied and are building again) and every record already holds its final position, none of that changes anything. `positioned` takes a `skip` option that names the callbacks to leave alone (`:create`, `:update` and `:destroy`):
+
+```ruby
+positioned on: :list, skip: :create
+positioned on: :list, skip: [:create, :destroy]
+```
+
+A callback named like this is always skipped. To skip it for some records only, give it a condition: the name of a method on the record, or a lambda, which is run on the record (or passed the record if it takes an argument).
+
+```ruby
+class Item < ActiveRecord::Base
+  belongs_to :list
+
+  attr_accessor :prenumbered
+
+  positioned on: :list, skip: {create: :prenumbered}
+end
+
+list = List.new
+list.items.build position: 1, prenumbered: true
+list.items.build position: 2, prenumbered: true
+list.save # Each item is inserted with a single INSERT
+```
+
+When a callback is skipped we do nothing for that save, just as if you had bypassed positioning (see above):
+
+* **Create:** the record is inserted with the position it holds.
+* **Update:** a new position or scope is written as it is, and no other records are moved.
+* **Destroy:** the records after the destroyed record aren't moved up, so a gap is left.
+
+In each case:
+
+* We don't lock the scope, so it's up to you to make sure nothing else is changing the list at the same time. A new parent saved with its children in one transaction is safe, since nothing else can see the parent yet.
+* It's up to you to leave the list as positive integers starting at 1 with no gaps. A unique index on the scope and position columns will refuse a position that's already taken. If in doubt, heal the position column afterwards.
+* On create and update, only a positive integer is stored as it is. A record with any other position (`nil`, `:first`, `:last`, a relative position) still needs its position worked out, so it's positioned as usual.
+
+When a model has more than one `positioned` declaration, each one takes its own `skip`.
+
 ## Concurrency
 
 The queries that this gem runs (especially those that seek the next position integer available) are vulnerable to race conditions. To this end, we lock the scope records to ensure that our model callbacks that determine and assign positions run sequentially. Previously we used an Advisory Lock for this purpose but this was difficult to test and a bit overkill in most situations. Where a scope doesn't exist, we lock all the records in the table.
